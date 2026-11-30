@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -638,7 +637,7 @@ func ReplicaSummary(st *state.State) string {
 
 // minComposeForOverride is the first Docker Compose with the `!override`
 // tag replicas.yml uses to replace the base service's ports.
-var minComposeForOverride = [2]int{2, 24}
+var minComposeForOverride = [3]int{2, 24, 0}
 
 // requireOverrideSupport fails early, in words, on a Compose too old for
 // replicas.yml; otherwise every compose command fails opaquely once the
@@ -648,25 +647,12 @@ func requireOverrideSupport() error {
 	if err != nil {
 		return nil // the compose commands that follow report it
 	}
-	major, minor, ok := parseComposeVersion(string(out))
+	got, ok := checks.ParseComposeVersion(string(out))
 	if !ok {
 		return nil
 	}
-	if major < minComposeForOverride[0] || (major == minComposeForOverride[0] && minor < minComposeForOverride[1]) {
-		return fmt.Errorf("Docker Compose %d.%d is too old for replicas (needs %d.%d or newer) -- update Docker Compose", major, minor, minComposeForOverride[0], minComposeForOverride[1])
+	if !checks.ComposeAtLeast(got, minComposeForOverride) {
+		return fmt.Errorf("Docker Compose %d.%d is too old for replicas (needs %s or newer) -- update Docker Compose", got[0], got[1], checks.FormatComposeVersion(minComposeForOverride))
 	}
 	return nil
-}
-
-// parseComposeVersion reads "2.29.1", "v5.0.2" or "5.0.2-desktop.1".
-func parseComposeVersion(s string) (major, minor int, ok bool) {
-	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
-	parts := strings.SplitN(s, ".", 3)
-	if len(parts) < 2 {
-		return 0, 0, false
-	}
-	var err1, err2 error
-	major, err1 = strconv.Atoi(parts[0])
-	minor, err2 = strconv.Atoi(parts[1])
-	return major, minor, err1 == nil && err2 == nil
 }

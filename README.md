@@ -60,6 +60,10 @@ $env:VERSOLA_VERSION = "0.3.2"
 iwr https://raw.githubusercontent.com/versolauth/versola-cli/main/install.ps1 -useb | iex
 ```
 
+Versola itself runs in Docker: you need Docker (Docker Desktop, or Docker
+Engine on Linux) with the Docker Compose v2 plugin, version 2.20.2 or newer
+(`docker compose version` shows it). `versola doctor` checks both.
+
 On Windows, restart your terminal so it picks up the updated PATH, then
 run `versola doctor`. On macOS/Linux, only do this if `install.sh` printed
 a warning that `~/.local/bin` wasn't already on PATH.
@@ -150,7 +154,12 @@ Checks this machine has what Versola needs. It never installs anything on
 its own — if Docker isn't found at all, the most it does is offer to open
 an install page in your browser, and only after you confirm:
 - Docker daemon reachable (not just `docker` on PATH)
-- Docker Compose v2 plugin present
+- Docker Compose v2 plugin present, version 2.20.2 or newer (the compose
+  files use `required:` under `depends_on`: Compose before 2.20 rejects the
+  file outright, and 2.20.0 and 2.20.1 accept it but ignore it for a
+  healthcheck condition); an older one fails the check, and
+  `configure`/`bootstrap` refuse before anything is pulled or started. A
+  version it cannot read is a warning.
 - Port 2821 free on localhost (`local` only)
 - With `--target vps`, the checks of what `configure vps` will be given.
   Pass the same flags you will pass it (`--auth-url`, `--proxy`,

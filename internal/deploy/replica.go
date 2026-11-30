@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -648,25 +647,12 @@ func requireOverrideSupport() error {
 	if err != nil {
 		return nil // the compose commands that follow report it
 	}
-	major, minor, ok := parseComposeVersion(string(out))
+	major, minor, ok := checks.ParseComposeVersion(string(out))
 	if !ok {
 		return nil
 	}
-	if major < minComposeForOverride[0] || (major == minComposeForOverride[0] && minor < minComposeForOverride[1]) {
+	if !checks.ComposeAtLeast(major, minor, minComposeForOverride) {
 		return fmt.Errorf("Docker Compose %d.%d is too old for replicas (needs %d.%d or newer) -- update Docker Compose", major, minor, minComposeForOverride[0], minComposeForOverride[1])
 	}
 	return nil
-}
-
-// parseComposeVersion reads "2.29.1", "v5.0.2" or "5.0.2-desktop.1".
-func parseComposeVersion(s string) (major, minor int, ok bool) {
-	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
-	parts := strings.SplitN(s, ".", 3)
-	if len(parts) < 2 {
-		return 0, 0, false
-	}
-	var err1, err2 error
-	major, err1 = strconv.Atoi(parts[0])
-	minor, err2 = strconv.Atoi(parts[1])
-	return major, minor, err1 == nil && err2 == nil
 }

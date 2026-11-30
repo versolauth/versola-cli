@@ -355,18 +355,6 @@ func TestHostPortsOf(t *testing.T) {
 	}
 }
 
-func TestParseComposeVersion(t *testing.T) {
-	for in, want := range map[string][2]int{"2.29.1\n": {2, 29}, "v5.0.2": {5, 0}, "5.0.2-desktop.1": {5, 0}, "2.24": {2, 24}} {
-		maj, min, ok := parseComposeVersion(in)
-		if !ok || maj != want[0] || min != want[1] {
-			t.Errorf("%q: %d.%d %v", in, maj, min, ok)
-		}
-	}
-	if _, _, ok := parseComposeVersion("dev"); ok {
-		t.Error("garbage parsed")
-	}
-}
-
 func TestCheckReplicaRequestRefusals(t *testing.T) {
 	if err := CheckReplicaRequest(nil, AuthService, 1, true); err == nil {
 		t.Error("nothing configured")

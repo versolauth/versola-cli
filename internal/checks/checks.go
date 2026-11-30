@@ -63,24 +63,83 @@ func DockerDaemon() Result {
 	}
 }
 
+// MinCompose is the oldest Docker Compose the compose files of versola-tools
+// can be given to: 2.20 brought `required:` under `depends_on`, which auth and
+// edge use for central (versola#990: a central that is already unhealthy is a
+// warning, not a refusal to start them). An older Compose rejects the whole
+// file, on every `configure`, `up` and `rollout`, with a schema error that
+// says nothing of its version.
+var MinCompose = [2]int{2, 20}
+
 // ComposePlugin checks for the Docker Compose v2 plugin ("docker compose",
-// not the standalone v1 "docker-compose" binary). It ships with current
-// Docker Desktop and Docker Engine installs, but a bare Docker Engine
-// install on Linux sometimes leaves it out.
+// not the standalone v1 "docker-compose" binary) and that it is at least
+// MinCompose. It ships with current Docker Desktop and Docker Engine
+// installs, but a bare Docker Engine install on Linux sometimes leaves it
+// out, and a distribution's own package can be older than 2.20.
 func ComposePlugin() Result {
 	out, err := run(5*time.Second, "docker", "compose", "version", "--short")
+	return composePluginResult(out, err)
+}
+
+// composePluginResult is ComposePlugin's verdict on what `docker compose
+// version --short` printed. A version it cannot read is let through, with a
+// warning: refusing every deployment over a format this CLI does not know
+// would be worse than the schema error it is there to replace.
+func composePluginResult(out string, err error) Result {
+	const name = "Docker Compose plugin"
 	if err != nil {
 		return Result{
-			Name:   "Docker Compose plugin",
+			Name:   name,
 			OK:     false,
 			Detail: "not found — install the compose plugin for your Docker install",
 		}
 	}
-	return Result{
-		Name:   "Docker Compose plugin",
-		OK:     true,
-		Detail: "v" + strings.TrimSpace(out),
+	// run captures stderr too: a docker warning printed before the version
+	// ("WARNING: Error loading config file: ...") must not hide it, so the
+	// version is the last non-empty line.
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	v := strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "v")
+	major, minor, ok := ParseComposeVersion(v)
+	if !ok {
+		return Result{
+			Name:   name,
+			OK:     true,
+			Warn:   true,
+			Detail: fmt.Sprintf("v%s (version not recognised; Versola needs %d.%d or newer)", v, MinCompose[0], MinCompose[1]),
+		}
 	}
+	if !ComposeAtLeast(major, minor, MinCompose) {
+		return Result{
+			Name: name,
+			OK:   false,
+			Detail: fmt.Sprintf("v%s is too old: Versola needs %d.%d or newer — update the Docker Compose plugin (or Docker Desktop), then run this again",
+				v, MinCompose[0], MinCompose[1]),
+		}
+	}
+	return Result{
+		Name:   name,
+		OK:     true,
+		Detail: "v" + v,
+	}
+}
+
+// ParseComposeVersion reads the major and minor of what `docker compose
+// version --short` prints: "2.29.1", "v5.0.2" or "2.24.6-desktop.1".
+func ParseComposeVersion(s string) (major, minor int, ok bool) {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
+	parts := strings.SplitN(s, ".", 3)
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	var err1, err2 error
+	major, err1 = strconv.Atoi(parts[0])
+	minor, err2 = strconv.Atoi(parts[1])
+	return major, minor, err1 == nil && err2 == nil
+}
+
+// ComposeAtLeast reports whether major.minor is want or newer.
+func ComposeAtLeast(major, minor int, want [2]int) bool {
+	return major > want[0] || (major == want[0] && minor >= want[1])
 }
 
 // PortFree checks whether a port is free for Versola's gateway to bind.

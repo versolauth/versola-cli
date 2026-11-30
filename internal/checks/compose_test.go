@@ -7,22 +7,23 @@ import (
 )
 
 func TestParseComposeVersion(t *testing.T) {
-	for in, want := range map[string][2]int{
-		"2.20.0":           {2, 20},
-		"v2.19.1":          {2, 19},
-		"2.24.6-desktop.1": {2, 24},
-		"5.1.4":            {5, 1},
-		"2.29.1\n":         {2, 29},
-		"v5.0.2":           {5, 0},
-		"2.24":             {2, 24},
+	for in, want := range map[string][3]int{
+		"2.20.0":           {2, 20, 0},
+		"v2.19.1":          {2, 19, 1},
+		"2.24.6-desktop.1": {2, 24, 6},
+		"5.1.4":            {5, 1, 4},
+		"2.29.1\n":         {2, 29, 1},
+		"v5.0.2":           {5, 0, 2},
+		"2.24":             {2, 24, 0},
+		"2.20.2-rc.1":      {2, 20, 2},
 	} {
-		maj, min, ok := ParseComposeVersion(in)
-		if !ok || maj != want[0] || min != want[1] {
-			t.Errorf("%q: %d.%d %v", in, maj, min, ok)
+		got, ok := ParseComposeVersion(in)
+		if !ok || got != want {
+			t.Errorf("%q: %v %v, want %v", in, got, ok, want)
 		}
 	}
-	for _, in := range []string{"dev", "", "2", "v2.x.1"} {
-		if _, _, ok := ParseComposeVersion(in); ok {
+	for _, in := range []string{"dev", "", "2", "v2.x.1", "2.20.x"} {
+		if _, ok := ParseComposeVersion(in); ok {
 			t.Errorf("%q parsed", in)
 		}
 	}
@@ -30,14 +31,32 @@ func TestParseComposeVersion(t *testing.T) {
 
 func TestComposeAtLeast(t *testing.T) {
 	for _, c := range []struct {
-		major, minor int
-		want         bool
+		got  [3]int
+		want bool
 	}{
-		{2, 19, false}, {2, 20, true}, {2, 24, true}, {1, 29, false}, {3, 0, true}, {5, 1, true},
+		{[3]int{2, 19, 9}, false},
+		{[3]int{2, 20, 0}, false},
+		{[3]int{2, 20, 1}, false},
+		{[3]int{2, 20, 2}, true},
+		{[3]int{2, 20, 3}, true},
+		{[3]int{2, 21, 0}, true},
+		{[3]int{2, 24, 6}, true},
+		{[3]int{1, 29, 2}, false},
+		{[3]int{3, 0, 0}, true},
+		{[3]int{5, 1, 4}, true},
 	} {
-		if got := ComposeAtLeast(c.major, c.minor, [2]int{2, 20}); got != c.want {
-			t.Errorf("%d.%d: %v, want %v", c.major, c.minor, got, c.want)
+		if got := ComposeAtLeast(c.got, [3]int{2, 20, 2}); got != c.want {
+			t.Errorf("%v: %v, want %v", c.got, got, c.want)
 		}
+	}
+}
+
+func TestFormatComposeVersion(t *testing.T) {
+	if got := FormatComposeVersion([3]int{2, 20, 2}); got != "2.20.2" {
+		t.Errorf("2.20.2: %q", got)
+	}
+	if got := FormatComposeVersion([3]int{2, 24, 0}); got != "2.24" {
+		t.Errorf("2.24: %q", got)
 	}
 }
 
@@ -47,12 +66,14 @@ func TestComposePluginResult(t *testing.T) {
 		ok, warn   bool
 		detailHave string
 	}{
-		{"2.20.0\n", true, false, "v2.20.0"},
-		{"v2.19.1\n", false, false, "v2.19.1 is too old: Versola needs 2.20 or newer"},
+		{"2.20.0\n", false, false, "v2.20.0 is too old: Versola needs 2.20.2 or newer"},
+		{"2.20.1\n", false, false, "v2.20.1 is too old: Versola needs 2.20.2 or newer"},
+		{"2.20.2\n", true, false, "v2.20.2"},
+		{"v2.19.1\n", false, false, "v2.19.1 is too old: Versola needs 2.20.2 or newer"},
 		{"2.24.6-desktop.1\n", true, false, "v2.24.6-desktop.1"},
 		{"5.1.4\n", true, false, "v5.1.4"},
 		{"1.29.2\n", false, false, "update the Docker Compose plugin"},
-		{"dev\n", true, true, "version not recognised"},
+		{"dev\n", true, true, "version not recognised; Versola needs 2.20.2 or newer"},
 		{"WARNING: Error loading config file: /root/.docker/config.json: permission denied\n2.19.1\n", false, false, "v2.19.1 is too old"},
 		{"WARNING: something\r\n2.29.1\r\n", true, false, "v2.29.1"},
 	} {

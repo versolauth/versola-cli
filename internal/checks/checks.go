@@ -64,18 +64,20 @@ func DockerDaemon() Result {
 }
 
 // MinCompose is the oldest Docker Compose the compose files of versola-tools
-// can be given to: 2.20 brought `required:` under `depends_on`, which auth and
-// edge use for central (versola#990: a central that is already unhealthy is a
-// warning, not a refusal to start them). An older Compose rejects the whole
-// file, on every `configure`, `up` and `rollout`, with a schema error that
-// says nothing of its version.
-var MinCompose = [2]int{2, 20}
+// can be given to. Auth and edge wait for central with `required: false`
+// under `depends_on` (versola#990: a central that is already unhealthy is a
+// warning, not a refusal to start them). Compose before 2.20 rejects the
+// whole file, on every `configure`, `up` and `rollout`, with a schema error
+// that says nothing of its version; 2.20.0 and 2.20.1 accept `required:` but
+// ignore it for `condition: service_healthy`, so an unhealthy central would
+// still stop auth and edge from starting. 2.20.2 is the first that honours it.
+var MinCompose = [3]int{2, 20, 2}
 
 // ComposePlugin checks for the Docker Compose v2 plugin ("docker compose",
 // not the standalone v1 "docker-compose" binary) and that it is at least
 // MinCompose. It ships with current Docker Desktop and Docker Engine
 // installs, but a bare Docker Engine install on Linux sometimes leaves it
-// out, and a distribution's own package can be older than 2.20.
+// out, and a distribution's own package can be older than MinCompose.
 func ComposePlugin() Result {
 	out, err := run(5*time.Second, "docker", "compose", "version", "--short")
 	return composePluginResult(out, err)
@@ -99,21 +101,21 @@ func composePluginResult(out string, err error) Result {
 	// version is the last non-empty line.
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	v := strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "v")
-	major, minor, ok := ParseComposeVersion(v)
+	got, ok := ParseComposeVersion(v)
 	if !ok {
 		return Result{
 			Name:   name,
 			OK:     true,
 			Warn:   true,
-			Detail: fmt.Sprintf("v%s (version not recognised; Versola needs %d.%d or newer)", v, MinCompose[0], MinCompose[1]),
+			Detail: fmt.Sprintf("v%s (version not recognised; Versola needs %s or newer)", v, FormatComposeVersion(MinCompose)),
 		}
 	}
-	if !ComposeAtLeast(major, minor, MinCompose) {
+	if !ComposeAtLeast(got, MinCompose) {
 		return Result{
 			Name: name,
 			OK:   false,
-			Detail: fmt.Sprintf("v%s is too old: Versola needs %d.%d or newer — update the Docker Compose plugin (or Docker Desktop), then run this again",
-				v, MinCompose[0], MinCompose[1]),
+			Detail: fmt.Sprintf("v%s is too old: Versola needs %s or newer — update the Docker Compose plugin (or Docker Desktop), then run this again",
+				v, FormatComposeVersion(MinCompose)),
 		}
 	}
 	return Result{
@@ -123,23 +125,51 @@ func composePluginResult(out string, err error) Result {
 	}
 }
 
-// ParseComposeVersion reads the major and minor of what `docker compose
-// version --short` prints: "2.29.1", "v5.0.2" or "2.24.6-desktop.1".
-func ParseComposeVersion(s string) (major, minor int, ok bool) {
+// ParseComposeVersion reads major, minor and patch of what `docker compose
+// version --short` prints: "2.29.1", "v5.0.2", "2.24.6-desktop.1" or "2.24"
+// (patch 0). Whatever follows the patch's digits (a "-desktop.1" or "-rc.1"
+// suffix) is ignored: the patch is the number the check compares.
+func ParseComposeVersion(s string) (v [3]int, ok bool) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
 	parts := strings.SplitN(s, ".", 3)
 	if len(parts) < 2 {
-		return 0, 0, false
+		return v, false
 	}
-	var err1, err2 error
-	major, err1 = strconv.Atoi(parts[0])
-	minor, err2 = strconv.Atoi(parts[1])
-	return major, minor, err1 == nil && err2 == nil
+	var err error
+	if v[0], err = strconv.Atoi(parts[0]); err != nil {
+		return v, false
+	}
+	if v[1], err = strconv.Atoi(parts[1]); err != nil {
+		return v, false
+	}
+	if len(parts) == 3 {
+		digits := parts[2]
+		if i := strings.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' }); i >= 0 {
+			digits = digits[:i]
+		}
+		if v[2], err = strconv.Atoi(digits); err != nil {
+			return v, false
+		}
+	}
+	return v, true
 }
 
-// ComposeAtLeast reports whether major.minor is want or newer.
-func ComposeAtLeast(major, minor int, want [2]int) bool {
-	return major > want[0] || (major == want[0] && minor >= want[1])
+// ComposeAtLeast reports whether got is want or newer.
+func ComposeAtLeast(got, want [3]int) bool {
+	for i := range got {
+		if got[i] != want[i] {
+			return got[i] > want[i]
+		}
+	}
+	return true
+}
+
+// FormatComposeVersion is "2.20.2", or "2.24" when the patch is 0.
+func FormatComposeVersion(v [3]int) string {
+	if v[2] == 0 {
+		return fmt.Sprintf("%d.%d", v[0], v[1])
+	}
+	return fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2])
 }
 
 // PortFree checks whether a port is free for Versola's gateway to bind.
